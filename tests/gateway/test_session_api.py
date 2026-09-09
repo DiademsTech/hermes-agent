@@ -72,6 +72,7 @@ async def test_capabilities_advertises_session_control_surface(adapter):
 
     features = data["features"]
     assert features["session_resources"] is True
+    assert features["session_messages_include_compacted"] is True
     assert features["session_chat"] is True
     assert features["session_chat_streaming"] is True
     assert features["session_fork"] is True
@@ -1453,3 +1454,42 @@ async def test_interim_commentary_reaches_session_sse_and_responses_stream(adapt
     monkeypatch.setattr("run_agent.AIAgent", CapturingAgent)
     adapter._create_agent(session_id="gated", interim_assistant_callback=lambda *_a, **_k: None)
     assert captured["interim_assistant_callback"] is None
+
+
+
+@pytest.mark.asyncio
+async def test_session_messages_can_include_compacted_display_history(adapter, session_db):
+    session_id = seed_session(session_db, "compacted-messages", "api_server")
+    seed_messages(session_db, session_id,
+                  {"role": "user", "content": "old question"}, {"role": "assistant", "content": "old answer"})
+    session_db.messages.compact(session_id, [
+        NewMessage.from_live({"role": "assistant", "content": "summary"}),
+        NewMessage.from_live({"role": "user", "content": "live question"}),
+        NewMessage.from_live({"role": "assistant", "content": "live answer"}),
+    ])
+
+    app = _create_session_app(adapter)
+    async with TestClient(TestServer(app)) as cli:
+        default_resp = await cli.get(f"/api/sessions/{session_id}/messages?limit=10&order=oldest")
+        assert default_resp.status == 200
+        default_payload = await default_resp.json()
+        full_resp = await cli.get(f"/api/sessions/{session_id}/messages?include_compacted=true&limit=10&order=oldest")
+        assert full_resp.status == 200
+        full_payload = await full_resp.json()
+
+    assert [m["content"] for m in default_payload["data"]] == ["summary", "live question", "live answer"]
+    full = [m["content"] for m in full_payload["data"]]
+    assert full[:2] == ["old question", "old answer"] and full[-2:] == ["live question", "live answer"]
+
+
+@pytest.mark.asyncio
+async def test_session_messages_rejects_invalid_include_compacted(adapter, session_db):
+    session_id = seed_session(session_db, "invalid-compacted-query", "api_server")
+    app = _create_session_app(adapter)
+
+    async with TestClient(TestServer(app)) as cli:
+        resp = await cli.get(f"/api/sessions/{session_id}/messages?include_compacted=sometimes")
+        assert resp.status == 400
+        payload = await resp.json()
+
+    assert payload["error"]["code"] == "invalid_session_query"

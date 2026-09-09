@@ -49,7 +49,7 @@ _api_request_profile: ContextVar[Optional[str]] = ContextVar(
 _STATIC_FEATURE_FLAGS = {
     "run_status": True, "run_events_sse": True, "run_stop": True, "run_steer": True,
     "run_approval_response": True, "tool_progress_events": True, "approval_events": True,
-    "session_resources": True, "model_options": True, "session_chat": True,
+    "session_resources": True, "session_messages_include_compacted": True, "model_options": True, "session_chat": True,
     "session_chat_streaming": True, "session_fork": True, "session_fork_before_message": True,
     "session_model_lock": True,
     "reasoning_streaming": True,

@@ -125,7 +125,12 @@ async def read_session_messages_response(adapter, request, *, coerce_bool, error
             tool_preview_chars = -1
         if tool_preview_chars < 1 or tool_preview_chars > 65536:
             return error_response("tool_preview_chars must be an integer between 1 and 65536", 400, code="invalid_pagination")
-    include_compacted = coerce_bool(request.query.get("include_compacted"), default=False)
+    raw_include_compacted = request.query.get("include_compacted")
+    if raw_include_compacted is not None and raw_include_compacted.strip().lower() not in (
+            "1", "true", "yes", "on", "0", "false", "no", "off"):
+        # Diadems session_messages_include_compacted: a typo is refused, never read as false.
+        return error_response("include_compacted must be a boolean", 400, code="invalid_session_query")
+    include_compacted = coerce_bool(raw_include_compacted, default=False)
     view = TranscriptView.DISPLAY if include_compacted else TranscriptView.ACTIVE
     parsed_cursor, cursor_err = _parse_api_before_cursor(
         request.query.get("before_cursor"), order=order, offset=offset, view=view, error_response=error_response,
