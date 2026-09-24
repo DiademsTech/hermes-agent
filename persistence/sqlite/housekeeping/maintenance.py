@@ -26,7 +26,7 @@ from persistence.core.identity import SessionId
 from persistence.housekeeping.maintenance import (
     SESSION_PROJECTION_FIELDS,
     STALE_OPEN_EMPTY_MIN_AGE, STALE_OPEN_EMPTY_SOURCES,
-    PruneCandidate, PruneCriteria, PruneReclaimEstimate, PruneResult, TreeServeFacts,
+    PruneCandidate, PruneCriteria, PruneDeferred, PruneReclaimEstimate, PruneResult, TreeServeFacts,
 )
 
 from .._backend import SQLiteStore, register_repository, translated
@@ -173,6 +173,13 @@ _GHOST_PREDICATE = (
     "source = 'tui' AND title IS NULL AND ended_at IS NOT NULL AND started_at < ? "
     "AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.session_id = sessions.id)"
 )
+
+
+def _turn_in_progress(conn) -> bool:
+    """A live turn lease or a started admission anywhere in the store."""
+    return bool(conn.execute(
+        "SELECT 1 FROM session_turn_leases WHERE expires_at > ? LIMIT 1", (time.time(),)).fetchone()
+        or conn.execute("SELECT 1 FROM session_admissions WHERE status='started' LIMIT 1").fetchone())
 
 
 def _id_chunks(ids, size: int = _SQL_IN_CHUNK):
@@ -351,7 +358,7 @@ class SQLiteSessionMaintenance(SessionPortability):
 
     def prune_sessions(self, older_than_days: Optional[float] = 90, source: Optional[str] = None, *,
                        criteria: PruneCriteria = PruneCriteria(), exclude_active_write_guards: bool = False,
-                       media_root: str) -> PruneResult:
+                       media_root: str, defer_if_active: bool = False) -> PruneResult:
         filters = asdict(criteria)
         if filters.get("include_open"):
             # Deletion is not reversible, so the ended-session guard is structural here: the
@@ -374,6 +381,10 @@ class SQLiteSessionMaintenance(SessionPortability):
                 try:
                     for batch in batches:
                         def _do_batch(conn, _batch=batch):
+                            # Diadems session-auto-prune-idle-guard: checked inside the write transaction (a preflight
+                            # races turn admission), so automatic retention yields to any live conversation.
+                            if defer_if_active and _turn_in_progress(conn):
+                                raise PruneDeferred()
                             # Re-verify the prune predicate inside the write transaction so a session
                             # pinned, reopened, or updated since the read scan is never deleted.
                             ids = set(_select_matching_ids(

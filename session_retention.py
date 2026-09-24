@@ -200,8 +200,19 @@ def run_auto_prune_and_vacuum(
         # Startup-watchdog leases: each long step is I/O-bound (near-zero CPU), which the
         # watchdog's CPU fallback misreads as a parked deadlock; the lease is renewed per step.
         report_startup_progress(900.0, phase="state_db_auto_prune")
-        outcome = store.maintenance.prune_sessions(
-            older_than_days=retention_days, exclude_active_write_guards=True, media_root=media_root)
+        from persistence.housekeeping.maintenance import PruneDeferred
+        try:
+            outcome = store.maintenance.prune_sessions(
+                older_than_days=retention_days, exclude_active_write_guards=True, media_root=media_root,
+                defer_if_active=True)
+        except PruneDeferred as exc:
+            # A live conversation holds the store: retry on the next pass (the throttle stamp stays unset).
+            committed = tuple(exc.__dict__.get("committed_ids") or ())
+            if committed:
+                after_sessions_removed(store, store_home, committed, reason="prune", sessions_dir=sessions_dir)
+            result.update(skipped=True, deferred="active_turn", pruned=len(committed))
+            logger.info("state.db auto-maintenance deferred: active session turn")
+            return result
         after_sessions_removed(store, store_home, outcome.deleted_ids, reason="prune", sessions_dir=sessions_dir)
         result["pruned"] = pruned = outcome.count
         # Stale open-empty reconciliation before the orphan sweep: an empty row of a fire-driven
