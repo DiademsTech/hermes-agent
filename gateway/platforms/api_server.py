@@ -48,7 +48,7 @@ _api_request_profile: ContextVar[Optional[str]] = ContextVar(
 # /v1/capabilities static feature flags (order is part of the JSON shape).
 _STATIC_FEATURE_FLAGS = {
     # Diadems patchset capabilities (ops/hermes/patches.json in diadems-agent-platform).
-    "session_messages_include_compacted": True, "session_auto_prune_idle_guard": True, "automation_failure_delivery_policy": True, "run_guardrail_halt_incomplete": True,
+    "session_messages_include_compacted": True, "session_auto_prune_idle_guard": True, "automation_failure_delivery_policy": True, "run_guardrail_halt_incomplete": True, "run_events_memory_recall": True, "run_events_memory_recall_details": True, "automation_memory_auto_retain": True,
     "run_status": True, "run_events_sse": True, "run_stop": True, "run_steer": True,
     "run_approval_response": True, "tool_progress_events": True, "approval_events": True,
     "session_resources": True, "model_options": True, "session_chat": True,
