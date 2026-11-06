@@ -570,6 +570,8 @@ class SessionListEntry:
     continuation_kind: Optional[str] = None
     compact: bool = False
     first_branch_message: Optional[str] = None
+    # A compact row's prompt presence (its prompt columns are not read); None for a full row.
+    has_system_prompt: Optional[bool] = None
 
     def as_list_row(self) -> dict[str, JsonValue]:
         row = self._head_cells()

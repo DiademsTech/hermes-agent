@@ -76,6 +76,12 @@ def _compact_session_cols(home) -> str:
         _session_compact_cols_sql = ", ".join(
             f"s.{name}" for name in declared if name not in _SESSION_COMPACT_EXCLUDED
         )
+        # Diadems api-compact-session-index: presence only, so listing never hydrates full prompts
+        # under the rollback journal's shared lock.
+        _session_compact_cols_sql += (
+            ", (COALESCE(length(s.system_prompt), 0) > 0 OR "
+            "COALESCE(length(s.system_prompt_hash), 0) > 0) AS has_system_prompt"
+        )
     return _session_compact_cols_sql
 
 

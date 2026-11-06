@@ -156,6 +156,8 @@ def _session_row(session, entry=None) -> dict[str, Any]:
     if entry is not None:
         row.update(last_active=entry.last_active, preview=entry.preview)
         row.update({"_lineage_root_id": entry.lineage_root_id} if entry.lineage_root_id is not None else {})
+        if entry.has_system_prompt is not None:
+            row["has_system_prompt"] = entry.has_system_prompt
     return row
 
 
@@ -2473,7 +2475,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         payload.update(
             {f: bool(payload[f]) for f in ("pinned", "archived", "hidden") if f in payload})
         # Full system prompts / model_config never cross the client API; only their presence.
-        payload["has_system_prompt"] = bool(session.get("system_prompt"))
+        payload["has_system_prompt"] = bool(session.get("has_system_prompt", session.get("system_prompt")))
         payload["has_model_config"] = bool(session.get("model_config"))
         raw_model_config = session.get("model_config")
         try:
@@ -2561,7 +2563,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             entries = await store.aio.sessions.list_sessions(SessionQuery(
                 sources=(source,) if source else None, include_children=include_children,
                 order=SessionOrder.LAST_ACTIVE, include_pinned=True, search_text=title_filter,
-                include_hidden=include_hidden), SessionWindow(limit=limit, offset=offset))
+                include_hidden=include_hidden), SessionWindow(limit=limit, offset=offset), compact_rows=True)
             if title_filter:
                 entries = [e for e in entries if (e.session.title or "").strip() == title_filter]
             return [_session_row(e.session, e) for e in entries]

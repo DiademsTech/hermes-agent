@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1493,3 +1494,45 @@ async def test_session_messages_rejects_invalid_include_compacted(adapter, sessi
         payload = await resp.json()
 
     assert payload["error"]["code"] == "invalid_session_query"
+
+
+
+@pytest.mark.asyncio
+async def test_session_index_does_not_hydrate_prompts(adapter, session_db, monkeypatch):
+    """The list must retain presence flags without reading the large prompt store (Diadems
+    api-compact-session-index)."""
+    from contextlib import contextmanager
+
+    seed_session(session_db, "with-prompt", "api_server", system_prompt="private prompt " * 5000,
+                 model_config={"provider": "example"})
+    seed_session(session_db, "without-prompt", "api_server")
+    assert session_db.sessions.set_pinned("with-prompt", True)
+    holder = raw_holder(session_db)
+    read_ctx = holder._read_ctx
+
+    def authorize(action, table, column, *_):
+        if action == sqlite3.SQLITE_READ and table == "system_prompts" and column == "prompt":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    @contextmanager
+    def guarded_read_ctx(*args, **kwargs):
+        with read_ctx(*args, **kwargs) as conn:
+            if conn is not None:
+                conn.set_authorizer(authorize)
+            try:
+                yield conn
+            finally:
+                if conn is not None:
+                    conn.set_authorizer(None)
+
+    monkeypatch.setattr(holder, "_read_ctx", guarded_read_ctx)
+    async with TestClient(TestServer(_create_session_app(adapter))) as cli:
+        response = await cli.get("/api/sessions")
+        assert response.status == 200, await response.text()
+        rows = {row["id"]: row for row in (await response.json())["data"]}
+    assert rows["with-prompt"]["has_system_prompt"] is True
+    assert rows["with-prompt"]["has_model_config"] is True
+    assert rows["with-prompt"]["pinned"] is True
+    assert rows["without-prompt"]["has_system_prompt"] is False
+    assert all("system_prompt" not in row and "model_config" not in row for row in rows.values())

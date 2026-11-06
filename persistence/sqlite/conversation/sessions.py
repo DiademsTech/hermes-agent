@@ -279,6 +279,7 @@ def _list_entry(holder: StoreHolder, row: Mapping[str, Any], *, compact: bool = 
         continuation_kind=row.get("continuation_kind"),
         compact=compact,
         first_branch_message=row.get("first_branch_message") or None,
+        has_system_prompt=bool(row.get("has_system_prompt")) if compact else None,
     )
 
 
