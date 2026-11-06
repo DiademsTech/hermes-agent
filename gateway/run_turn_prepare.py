@@ -274,6 +274,19 @@ class GatewayTurnPrepareMixin:
         else:
             _log_missing_session_override(self, skey, model)
 
+        from gateway.webhook_execution import source_choice
+        automation = source_choice(source)
+        if not override and automation.get("model"):
+            # Resolve the complete configured route, never borrow another account.
+            from gateway.run import _resolve_runtime_agent_kwargs_for_provider
+            runtime = _resolve_runtime_agent_kwargs_for_provider(
+                automation["provider"], target_model=automation["model"])
+            runtime.pop("model", None)
+            notice = runtime.pop("_fallback_notice", None)
+            if record_notice:
+                self._pre_agent_fallback_notice = notice
+            return automation["model"], runtime
+
         runtime_kwargs, unavailable_override = None, None
         if override and override.get("provider"):
             try:

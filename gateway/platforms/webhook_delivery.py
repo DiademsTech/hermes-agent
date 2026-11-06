@@ -94,11 +94,11 @@ def retained_destination(adapter, chat_id):
     candidates = [scoped] if scoped is not None else serving_authorities(runner)
     # Only the signed ingress admission carries the destination; later automation rows
     # (process/watch completions) on the same chat share its source but never compete.
-    payloads = [payload for authority in candidates
-                for payload in authority_store(authority).admissions.webhook_ingress_payloads(chat_id=chat_id)]
-    if len(payloads) != 1:
+    rows = [row for authority in candidates
+            for row in authority_store(authority).admissions.webhook_ingress_rows(chat_id=chat_id)]
+    if len(rows) != 1:
         raise AuthorityRefusal('not_found')
-    payload = payloads[0]
+    source_session_id, payload = rows[0]
     envelope = payload['native_text_v1']
     event = restore_native(payload, runner)
     _validate_native(runner, event, envelope.get('provenance'))
@@ -106,4 +106,7 @@ def retained_destination(adapter, chat_id):
         raise AuthorityRefusal('permission_denied')
     if envelope.get('webhook_route') != route_digest(adapter, chat_id):
         raise AuthorityRefusal('admission_conflict')
-    return validate_destination(envelope.get('webhook_delivery'))
+    destination = validate_destination(envelope.get('webhook_delivery'))
+    if destination['deliver'] == 'http_callback':
+        destination['source_session_id'] = source_session_id
+    return destination

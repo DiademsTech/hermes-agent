@@ -258,6 +258,11 @@ class SQLiteAdmissionRepository:
         with refused():
             return owner.webhook_ingress_payloads(self._store.holder(), chat_id)
 
+    def webhook_ingress_rows(self, *, chat_id: str) -> builtins.list[tuple[str, Mapping[str, Any]]]:
+        """Diadems webhook-callback-provenance: ``(target_session_id, payload)`` of each signed ingress admission."""
+        with refused():
+            return owner.webhook_ingress_rows(self._store.holder(), chat_id)
+
     def unfinalized_webhook_admissions(self) -> builtins.list[str]:
         with refused():
             return owner.unfinalized_webhook_admissions(self._store.holder())

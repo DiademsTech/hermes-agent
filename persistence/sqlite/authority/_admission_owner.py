@@ -324,6 +324,15 @@ def webhook_ingress_payloads(holder, chat_id):
     return [json.loads(row['payload_json']) for row in holder._read_all(query, (chat_id,))]
 
 
+def webhook_ingress_rows(holder, chat_id):
+    """Diadems webhook-callback-provenance: ``webhook_ingress_payloads`` with each row's target session."""
+    query = """SELECT payload_json, target_session_id FROM session_admissions
+        WHERE json_extract(payload_json, '$.native_text_v1.source.chat_id')=?
+          AND json_extract(payload_json, '$.native_text_v1.source.platform')='webhook'
+          AND json_extract(payload_json, '$.native_text_v1.automation') IS NULL"""
+    return [(row['target_session_id'], json.loads(row['payload_json'])) for row in holder._read_all(query, (chat_id,))]
+
+
 # Settled webhook ingress admissions whose session is still open.
 def unfinalized_webhook_admissions(holder):
     rows = holder._read_all("""
