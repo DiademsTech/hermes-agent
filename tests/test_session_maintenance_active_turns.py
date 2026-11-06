@@ -85,3 +85,17 @@ def test_explicit_prune_keeps_its_existing_contract(store, tmp_path):
     assert store.coordination.try_acquire_turn_lease(session_id="live", holder="writer")
     assert store.maintenance.prune_sessions(older_than_days=90, media_root=str(tmp_path / "media")).count == 1
     assert store.coordination.refresh_turn_lease(session_id="live", holder="writer")
+
+
+def test_claimed_admission_defers_prune_before_turn_lease_exists(store, tmp_path):
+    epoch = store.runtime.begin_epoch(instance_id="maintenance-contract")
+    row, _ = store.admissions.admit(epoch=epoch, principal_id="test", session_id="live",
+                                    request_id="first", payload={"text": "Starting"})
+    claimed = store.admissions.claim(epoch=epoch, session_id="live")
+    assert claimed.admission_id == row.admission_id
+    result = _auto_prune(store, tmp_path)
+    assert result["deferred"] == "active_turn" and store.sessions.get("old") is not None
+    assert store.state_meta.get("last_auto_prune") is None
+    store.admissions.settle(epoch=epoch, admission_id=row.admission_id, generation=claimed.generation,
+                            outcome="completed")
+    assert _auto_prune(store, tmp_path)["pruned"] == 1
