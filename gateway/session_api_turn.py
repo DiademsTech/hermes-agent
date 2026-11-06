@@ -412,8 +412,10 @@ def _settled_api_result(authority, admission_id):
     saved = admission_result(store, admission_id)
     if saved is None:
         current = store.admissions.get(admission_id=admission_id)
-        if current.outcome == 'cancelled':
+        if current.outcome in {'cancelled', 'interrupted'}:
             return {'final_response': '', 'interrupted': True, 'completed': False}, {}
+        if current.outcome == 'steered':
+            return {'final_response': '', 'completed': True}, {}
         raise AuthorityRefusal('unknown_execution')
     return saved['result'], saved['usage']
 

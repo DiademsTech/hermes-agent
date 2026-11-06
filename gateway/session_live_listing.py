@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass
 
 from gateway.session_contract import SessionHandle, SessionRef
 from persistence.core.errors import AuthorityRefusal
+from persistence.authority.api_queue import order_key
 
 # Sessions per worker-thread read; each batch is one await, so the loop serves other work between them.
 LISTING_BATCH = 256
@@ -63,7 +64,7 @@ def masked_pending(live, rows, shown_before):
         return rows
     merged = {row['admission_id']: row for row in rows}
     merged.update(settling)
-    return sorted((row for row in merged.values() if row['admission_id'] not in shown), key=lambda row: row['seq'])
+    return sorted((row for row in merged.values() if row['admission_id'] not in shown), key=order_key)
 
 
 def _execution_state(pending) -> str:

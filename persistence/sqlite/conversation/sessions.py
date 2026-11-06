@@ -1108,14 +1108,16 @@ class SQLiteSessionRepository:
                 "AND m.key >= ? || s.id AND m.key <= ? || s.id) AS target_ended_at "
                 "FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))",
                 (POLICY_PREFIX, POLICY_PREFIX, ids)).fetchall()
+            from persistence.sqlite.authority._api_queue import ORDER_SQL
             pending = conn.execute(
-                "SELECT target_session_id, admission_id, seq, status FROM session_admissions "
-                "WHERE target_session_id IN (SELECT value FROM json_each(?)) "
-                "AND status IN ('queued','started','unknown') ORDER BY seq", (ids,)).fetchall()
+                "SELECT target_session_id, admission_id, seq, status, " + ORDER_SQL + " AS queue_order "
+                "FROM session_admissions WHERE target_session_id IN (SELECT value FROM json_each(?)) "
+                "AND status IN ('queued','started','unknown') ORDER BY " + ORDER_SQL, (ids,)).fetchall()
         by_session: dict[SessionId, list[PendingAdmissionRef]] = {}
         for row in pending:
             by_session.setdefault(SessionId(row['target_session_id']), []).append(
-                PendingAdmissionRef(admission_id=row['admission_id'], seq=int(row['seq']), status=row['status']))
+                PendingAdmissionRef(admission_id=row['admission_id'], seq=int(row['seq']), status=row['status'],
+                                    queue_order=int(row['queue_order'])))
         return LiveListingFacts(
             rows={
                 SessionId(row['id']): LiveListingRow(

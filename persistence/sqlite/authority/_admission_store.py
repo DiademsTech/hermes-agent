@@ -20,6 +20,7 @@ from persistence.authority.admissions import raise_gate
 from persistence.core.errors import AuthorityRefusal
 
 from ._admission_owner import authorize_admission, close_discarded_turn
+from ._api_queue import ORDER_SQL, check_row as _api_queue_check_row
 from ._runtime import (
     _CANCEL_QUEUED,
     _admission,
@@ -128,7 +129,7 @@ def list_session_admissions(holder, *, session_id: str, pending_only: bool = Tru
         # Pending is an explicit index-range IN, not ``!='terminal'``: a negated status cannot
         # bound the (target, status, seq) index, so every probe scanned the session's history.
         sql = ("SELECT * FROM session_admissions WHERE target_session_id=? "
-               + ("AND status IN ('queued','started','unknown') " if pending_only else "") + "ORDER BY seq")
+               + ("AND status IN ('queued','started','unknown') " if pending_only else "") + "ORDER BY " + ORDER_SQL)
         return [_row(row) for row in conn.execute(sql, (session_id,))]
 
 
@@ -173,7 +174,7 @@ def claim_session_input(holder, *, epoch: int, session_id: str, gate=None, head=
             raise AuthorityRefusal('unknown_execution')
         if blocked or workers:
             return None
-        row = conn.execute("SELECT * FROM session_admissions WHERE target_session_id=? AND status='queued' ORDER BY seq LIMIT 1", (session_id,)).fetchone()
+        row = conn.execute("SELECT * FROM session_admissions WHERE target_session_id=? AND status='queued' ORDER BY " + ORDER_SQL + " LIMIT 1", (session_id,)).fetchone()
         if head is not _ANY_HEAD and (row['admission_id'] if row is not None else None) != head:
             return False
         if row is None:
@@ -275,13 +276,16 @@ def steer_replayed(row) -> bool:
     return row['status'] == 'terminal' and row['outcome'] in (STEERING, 'steered')
 
 
-def steer_session_input(holder, *, epoch: int, admission_id: str, generation: int) -> tuple[dict, bool]:
+def steer_session_input(holder, *, epoch: int, admission_id: str, generation: int, queue_check=None) -> tuple[dict, bool]:
     """Hand a still-queued admission to its FIFO's running claim: queued -> terminal ``steering``
     bound to ``generation`` in one write, only while ``generation`` is the started claim this owner
     holds, so the drain can never also claim it. ``(row, True)`` when this call committed the
-    transfer, ``(row, False)`` for an exact retry of one already committed (never delivered twice)."""
+    transfer, ``(row, False)`` for an exact retry of one already committed (never delivered twice).
+    ``queue_check`` (Diadems api-queue-controls) re-reads an API admission as its owner last saw it."""
     def write(conn):
         _epoch(conn, epoch)
+        if queue_check is not None:
+            _api_queue_check_row(conn, queue_check, queued=False)
         row = _admission(conn, admission_id)
         if steer_replayed(row):
             return _row(row), False

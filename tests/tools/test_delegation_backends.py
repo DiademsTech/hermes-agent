@@ -172,7 +172,7 @@ def test_configured_model_choices_use_native_routes_and_refuse_unlisted_models(t
                                  "when": "Reason carefully", "reasoning_effort": "high"}]}
     _, manager = _home(tmp_path, monkeypatch, config, plugins=())
     try:
-        from tools.delegate_tool import delegate_task
+        from agent.subagents.spawn import delegate_task
         prop = _task_props(_definition())["model_choice"]
         assert prop["enum"] == ["deep"] and "Reason carefully" in prop["description"]
         out = json.loads(delegate_task(tasks=[
@@ -185,7 +185,7 @@ def test_configured_model_choices_use_native_routes_and_refuse_unlisted_models(t
         assert selected["model"] == "deep-model"
         assert selected["override_reasoning_effort"] == "high"
         assert selected["override_api_key"] != "default-key"
-        assert selected["fallback_model"] == []
+        assert selected["routing_cfg"]["fallback_providers"] == []
         assert default["model"] == "default-child"
     finally:
         manager.unload()

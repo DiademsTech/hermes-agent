@@ -826,16 +826,18 @@ class LiveListingRow:
 
 @dataclass(frozen=True, slots=True)
 class PendingAdmissionRef:
-    """One queued, started or unknown admission of a session."""
+    """One queued, started or unknown admission of a session; ``queue_order`` is its FIFO position
+    (Diadems api-queue-controls: an API reorder's override, else ``seq``)."""
 
     admission_id: str
     seq: int
     status: str
+    queue_order: Optional[int] = None
 
 
 @dataclass(frozen=True, slots=True)
 class LiveListingFacts:
-    """``rows`` for the ids that exist; ``pending`` the non-terminal admissions per id, by ``seq``."""
+    """``rows`` for the ids that exist; ``pending`` the non-terminal admissions per id, in FIFO order."""
 
     rows: Mapping[SessionId, LiveListingRow]
     pending: Mapping[SessionId, tuple[PendingAdmissionRef, ...]]

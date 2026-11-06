@@ -24,10 +24,12 @@ from persistence.authority.admissions import (
     TurnBoundary,
     UnheldMedia,
 )
+from persistence.authority.api_queue import ApiQueueCheck
 from persistence.core.errors import PermanentStoreError
 
 from .._backend import SQLiteStore, register_repository
 from . import _admission_media as media
+from . import _api_queue as api_queue
 from . import _admission_owner as owner
 from . import _admission_store as store
 from ._runtime import refused, retry_terminal_admission
@@ -109,11 +111,28 @@ class SQLiteAdmissionRepository:
         with refused():
             return _record(store.cancel_session_input(self._store.holder(), epoch=epoch, admission_id=admission_id))
 
-    def steer(self, *, epoch: int, admission_id: str, generation: int) -> tuple[AdmissionRecord, bool]:
+    def steer(self, *, epoch: int, admission_id: str, generation: int,
+              queue_check: ApiQueueCheck | None = None) -> tuple[AdmissionRecord, bool]:
         with refused():
             row, created = store.steer_session_input(self._store.holder(), epoch=epoch, admission_id=admission_id,
-                                                     generation=generation)
+                                                     generation=generation, queue_check=queue_check)
         return _record(row), created
+
+    # Diadems api-queue-controls: a queued API admission's text and FIFO place (persistence.authority.api_queue).
+
+    def api_queue_check(self, check: ApiQueueCheck, *, queued: bool = True) -> AdmissionRecord:
+        with refused():
+            return _record(api_queue.check_input(self._store.holder(), check=check, queued=queued))
+
+    def api_queue_edit(self, *, epoch: int, check: ApiQueueCheck, text: str) -> AdmissionRecord:
+        with refused():
+            return _record(api_queue.edit_input(self._store.holder(), epoch=epoch, check=check, text=text))
+
+    def api_queue_reorder(self, *, epoch: int, session_id: str, scope: str, expected_order: builtins.list[str],
+                          order: builtins.list[str]) -> None:
+        with refused():
+            api_queue.reorder_inputs(self._store.holder(), epoch=epoch, session_id=session_id, scope=scope,
+                                     expected_order=expected_order, order=order)
 
     def revert_steer(self, *, epoch: int, admission_id: str, generation: int) -> bool:
         with refused():
