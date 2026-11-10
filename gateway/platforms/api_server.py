@@ -54,7 +54,7 @@ _STATIC_FEATURE_FLAGS = {
     "automation_memory_auto_retain": True, "run_events_message_interim": True, "run_queue": True,
     "run_queue_controls": True, "run_clarify": True, "run_controls_generation_bound": True,
     "run_inline_delegations": True, "run_status_subagents": True, "webhook_execution_model": True,
-    "webhook_result_session": True,
+    "webhook_result_session": True, "diadems_pc_passwords": True,
     "run_status": True, "run_events_sse": True, "run_stop": True, "run_steer": True,
     "run_approval_response": True, "tool_progress_events": True, "approval_events": True,
     "session_resources": True, "model_options": True, "session_chat": True,
