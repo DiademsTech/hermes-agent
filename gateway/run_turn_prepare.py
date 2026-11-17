@@ -279,7 +279,6 @@ class GatewayTurnPrepareMixin:
         automation = source_choice(source)
         if not override and automation.get("model"):
             # Resolve the complete configured route, never borrow another account.
-            from gateway.run import _resolve_runtime_agent_kwargs_for_provider
             runtime = _resolve_runtime_agent_kwargs_for_provider(
                 automation["provider"], target_model=automation["model"])
             runtime.pop("model", None)
