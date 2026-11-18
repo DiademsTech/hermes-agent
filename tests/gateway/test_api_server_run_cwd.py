@@ -94,11 +94,13 @@ async def test_run_without_cwd_keeps_the_profile_folder(workspace):
 @pytest.mark.asyncio
 async def test_a_later_turn_without_cwd_keeps_the_session_folder(workspace, tmp_path):
     """A wake, a voice turn or a queued message names no folder: the session's stored one applies."""
-    from hermes_state import SessionDB
+    from persistence.conversation.sessions import NewSession
+    from persistence_assembly import open_persistence, profile_scope
 
     adapter, seen = _adapter(), []
-    adapter._session_db = SessionDB(db_path=tmp_path / "state.db")
-    adapter._session_db.create_session("dia-project", source="api_server")
+    store = open_persistence(profile_scope(home=tmp_path / "store"))
+    adapter._session_db = store
+    store.sessions.create(NewSession(session_id="dia-project", source="api_server"))
     project = os.path.realpath(workspace / "projects" / "compta")
     async with TestClient(TestServer(_app(adapter))) as cli:
         with patch.object(adapter, "_create_agent", side_effect=lambda *a, **k: _observing_agent(seen)):
@@ -106,11 +108,12 @@ async def test_a_later_turn_without_cwd_keeps_the_session_folder(workspace, tmp_
             assert first.status == 202
             await async_wait_until(lambda: len(seen) == 1, what="first run")
             await async_wait_until(
-                lambda: (adapter._session_db.get_session("dia-project") or {}).get("cwd") == project,
+                lambda: getattr(store.sessions.get("dia-project"), "cwd", None) == project,
                 what="folder stored on the session")
             second = await cli.post("/v1/runs", json={"input": "wake", "session_id": "dia-project"})
             assert second.status == 202
             await async_wait_until(lambda: len(seen) == 2, what="second run")
+    store.close()
     assert seen[1]["terminal"] == project
 
 
@@ -197,3 +200,76 @@ def test_bound_profile_scope_pins_the_run_folder_as_its_own_policy(tmp_path):
             assert terminal_env("TERMINAL_CWD") == str(project)
         finally:
             reset(token)
+
+
+# --- The session authority path: a run admitted to the canonical FIFO executes elsewhere ----------
+
+
+def test_the_admission_keeps_the_folder_in_its_settings():
+    from gateway.session_api_turn import _SETTING_KEYS
+
+    # Settings are the only admission field the executing turn reads back (and the session keeps
+    # them for its later payload-less turns): the folder must be one of them.
+    assert "cwd" in _SETTING_KEYS
+
+
+def test_an_executing_admission_binds_its_folder_as_session_vars():
+    from gateway.session_api_turn import api_execution, api_session_vars
+
+    token = api_execution.set({"settings": {"cwd": "/w/projects/x", "session_history_delivery": "1"}})
+    try:
+        assert api_session_vars() == {"session_history_delivery": "1", "cwd": "/w/projects/x"}
+    finally:
+        api_execution.reset(token)
+    token = api_execution.set({"settings": {"session_history_delivery": ""}})
+    try:
+        assert api_session_vars()["cwd"] == ""
+    finally:
+        api_execution.reset(token)
+    assert api_session_vars() == {}
+
+
+def test_the_terminal_starts_in_the_folder_and_keeps_a_cd_inside_it():
+    from gateway.session_api_turn import seed_api_terminal_cwd
+    from tools.terminal_tool import clear_session_cwd, get_session_cwd, record_session_cwd
+
+    key = "agent:main:api_server:dia-seed"
+    try:
+        seed_api_terminal_cwd(key, "/w/projects/x")
+        assert get_session_cwd(key) == "/w/projects/x"
+        record_session_cwd(key, "/w/projects/x/src")       # the agent cd'ed inside the project
+        seed_api_terminal_cwd(key, "/w/projects/x")
+        assert get_session_cwd(key) == "/w/projects/x/src"
+        record_session_cwd(key, "/w")                       # left the project: the next turn starts back in it
+        seed_api_terminal_cwd(key, "/w/projects/x")
+        assert get_session_cwd(key) == "/w/projects/x"
+        seed_api_terminal_cwd(key, "")                      # no folder: untouched
+        assert get_session_cwd(key) == "/w/projects/x"
+    finally:
+        clear_session_cwd(key)
+
+
+def test_a_turn_admitted_to_the_authority_carries_its_folder():
+    import asyncio
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from gateway.platforms import api_server_runs
+
+    captured = {}
+
+    async def admit(adapter, **kwargs):
+        captured.update(kwargs)
+        return ("authority", SimpleNamespace(session_id="dia-x"), {"status": "queued"})
+
+    launch = SimpleNamespace(
+        request_profile="", user_message="hi", conversation_history=[], turn_author=None,
+        session_history_delivery=False, walked_from=None, agent_kwargs={"requested_model": "m"},
+        cwd="/w/projects/x", admission=None)
+    adapter = SimpleNamespace(_profile_scope=lambda _profile: nullcontext(), _run_owners={"r1": None})
+    with patch("gateway.session_api_turn.admit_api_turn_async", admit):
+        refused = asyncio.run(api_server_runs._admit_run_to_authority(
+            adapter, launch, "r1", True, False, "scope", None, None))
+    assert refused is None
+    assert captured["cwd"] == "/w/projects/x" and captured["requested_model"] == "m"
+    assert launch.admission[1].session_id == "dia-x"

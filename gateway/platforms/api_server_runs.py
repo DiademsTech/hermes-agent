@@ -853,14 +853,14 @@ async def _stored_run_cwd(self, session_id: str) -> Optional[str]:
     ignored rather than refused: the run then works in the profile folder as before."""
     if not session_id:
         return None
-    db = await self._ensure_session_db_async()
-    if db is None:
+    store = await self._ensure_store_async()
+    if store is None:
         return None
     try:
-        row = await asyncio.to_thread(db.get_session, session_id)
+        row = await store.aio.sessions.get(session_id)
     except Exception:
         return None
-    stored = (row or {}).get("cwd") if isinstance(row, dict) else None
+    stored = getattr(row, "cwd", None)
     if not isinstance(stored, str) or not stored:
         return None
     cwd, error = _run_cwd({"cwd": stored}, lambda *a, **k: None)
@@ -872,9 +872,9 @@ def _persist_run_cwd(self, session_id: str, cwd: str) -> None:
     if not session_id or not cwd:
         return
     with suppress(Exception):
-        db = self._ensure_session_db()
-        if db is not None:
-            db.update_session_cwd(session_id, cwd)
+        store = self._ensure_store()
+        if store is not None:
+            store.sessions.update_cwd(session_id, cwd)
 
 
 def _bind_run_terminal_cwd(cwd: str):
@@ -928,7 +928,7 @@ async def _admit_run_to_authority(
                 history_from_session=session_history_delivery,
                 session_history_delivery='1' if launch.session_history_delivery else '',
                 bind_declared_conversation=_declared_selected, walked_from=launch.walked_from,
-                **launch.agent_kwargs)
+                cwd=launch.cwd, **launch.agent_kwargs)
     except Exception as exc:  # health: allow BLE001 -- answered below; a committed admission is kept
         # A storage failure after the admission committed (a later media-release write) still
         # owns that run: forgetting it would let a keyed retry admit the same work twice.
@@ -1081,6 +1081,10 @@ async def _handle_runs(self, request: web.Request, *, _api_server) -> web.Respon
             idempotency_scope, idempotency_key, _openai_error)
         if refused is not None:
             return refused
+        if launch.cwd and launch.admission is not None:
+            # The session row exists once admitted: a later turn started without ``cwd`` (a voice
+            # turn, a queued message) reads it back through ``_stored_run_cwd``.
+            await asyncio.to_thread(_persist_run_cwd, self, str(launch.admission[1].session_id), launch.cwd)
     self._activate_admitted_request()
     if admitted is not None:
         task = self._active_run_tasks[run_id] = asyncio.create_task(
