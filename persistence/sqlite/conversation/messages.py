@@ -810,12 +810,14 @@ class SQLiteMessageRepository:
 
     def spillover_reference_rows(self) -> Iterator[tuple[Optional[str], Optional[str]]]:
         # No row cap: a capped read answered "unknown" past it and the sweep then kept every file for good.
+        # Diadems message-scan-slices: one id slice per statement, nothing yielded under a read context.
+        from ._store.message_slices import sliced_reads
         holder = self._store.holder()
         with _refusals(holder):
-            with holder._read_ctx() as conn:
-                cur = conn.execute(f"SELECT content, api_content FROM messages WHERE {SPILLOVER_SQL_FILTER}")
-                while rows := cur.fetchmany(2000):
-                    yield from ((content, api_content) for content, api_content in rows)
+            for rows in sliced_reads(holder, lambda conn, low, high: conn.execute(
+                    f"SELECT content, api_content FROM messages WHERE id>? AND id<=? AND {SPILLOVER_SQL_FILTER}",
+                    (low, high)).fetchall()):
+                yield from ((content, api_content) for content, api_content in rows)
 
     def read_snapshot(self) -> ContextManager[ReadCheck]:
         return self._store.holder().transcript_read_snapshot()
