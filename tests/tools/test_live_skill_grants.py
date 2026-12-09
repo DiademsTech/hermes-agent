@@ -30,8 +30,8 @@ def test_live_skill_grants_in_worker_tools():
         from tools import skills_tool, terminal_tool, code_execution_tool  # noqa: F401
         from tools.code_kernel import shutdown_all_kernels
         from tools.registry import registry
-        from tools.terminal_tool_lifecycle import cleanup_all_environments
-        from tools.thread_context import propagate_context_to_thread
+        from terminal_backends.lifecycle import cleanup_all_environments
+        from tools.context import propagate_context_to_thread
 
         set_multiplex_active(True)
         contexts = [contextvars.Context(), contextvars.Context()]
