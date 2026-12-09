@@ -66,7 +66,8 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
         with:
-          version: ${{ inputs.base_version != '' && '0.12.3' || '0.11.6' }}
+          # The uv each release line pins in pm/lock.json.
+          version: ${{ startsWith(inputs.base_version, '1.') && '0.13.5' || (inputs.base_version != '' && '0.12.3' || '0.11.6') }}
 
       - name: Run the Hermes gateway contracts
         working-directory: hermes
@@ -74,8 +75,9 @@ jobs:
           BASE_VERSION: ${{ inputs.base_version }}
         run: |
           # SemVer releases (v0.22+) run on Python 3.14 with dev as a dependency group;
-          # calendar tags keep their Python 3.13 extras.
-          if [[ "$BASE_VERSION" == 0.23.* ]]; then
+          # calendar tags keep their Python 3.13 extras. v0.23 and v1 build pm's locked env
+          # and run the patchset's own contract list.
+          if [[ "$BASE_VERSION" == 0.23.* || "$BASE_VERSION" == 1.* ]]; then
             uv python install 3.14
             bootstrap_python="$(uv python find 3.14)"
             "$bootstrap_python" -m pm.build_env --source . --out .venv \
