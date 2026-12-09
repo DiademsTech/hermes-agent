@@ -782,7 +782,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         self-post them as a new role=user prompt. Other watch events wake the session via self-post.
         """
         from gateway.wake import deliver_wake, persist_delegation_delivery
-        from hermes_state_errors import SessionTurnLeaseLostError
+        from persistence.core.errors import TurnLeaseLost
         scope = contextlib.nullcontext()
         if evt.get("type") == "async_delegation":
             info = "Async delegation completion — persisting delivery row for api_server session %s (no wake turn)"
@@ -810,7 +810,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
             async with scope:
                 await deliver()
             return True
-        except SessionTurnLeaseLostError as exc:
+        except TurnLeaseLost as exc:
             # A healthy active turn is not a failed delivery. Refund its durable
             # claim so a long turn cannot exhaust the detached result's retry budget.
             if raise_not_accepted and evt.get("type") == "async_delegation":

@@ -93,3 +93,25 @@ async def test_delivery_replay_is_atomic_across_continuation_and_busy_turn(tmp_p
     finally:
         for store in stores:
             store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raise_not_accepted", [False, True])
+async def test_a_live_client_turn_refunds_the_detached_delivery(monkeypatch, raise_not_accepted):
+    """A healthy active turn is not a failed delivery (Diadems finite-delegation receipts): the store's
+    ``TurnLeaseLost`` becomes ``WakeNotAccepted`` so the durable claim is refunded, never a retry spent."""
+    import gateway.wake as wake
+    from gateway.run_notifications import GatewayNotificationsMixin
+    from persistence import TurnLeaseLost
+
+    async def refused(*_args, **_kwargs):
+        raise TurnLeaseLost("parent")
+
+    monkeypatch.setattr(wake, "persist_delegation_delivery", refused)
+    evt = {"type": "async_delegation", "delegation_id": "unit"}
+    post = GatewayNotificationsMixin._self_post_api_server
+    if raise_not_accepted:
+        with pytest.raises(wake.WakeNotAccepted):
+            await post(SimpleNamespace(), object(), "RESULT", "parent", evt, raise_not_accepted=True)
+    else:
+        assert await post(SimpleNamespace(), object(), "RESULT", "parent", evt) is False
