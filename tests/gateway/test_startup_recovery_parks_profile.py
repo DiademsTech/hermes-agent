@@ -168,6 +168,7 @@ def test_a_secondary_whose_retirement_times_out_keeps_its_lock_but_is_never_star
         except sqlite3.OperationalError as exc:
             pytest.fail(f"the retained store's read error stopped API adapter publication: {exc}")
         assert host.adapters[Platform.API_SERVER] is api_adapter
+        _join_startup_sweeps()  # image collection runs off the event loop
         assert api_read == [a.db for a in all_authorities(runner) if a is not beta]
 
         # Auto-resume fails closed on the retained store: the entry is held back, never resumed.
@@ -194,3 +195,13 @@ def test_the_launch_profile_recovery_failure_still_stops_the_start(tmp_path, mon
     with pytest.raises(RuntimeError, match="leftover receipt"):
         asyncio.run(run_runtime.start_gateway_runtime_api(runner))
     assert parked == {}
+
+
+def _join_startup_sweeps(timeout=30.0):
+    """Startup image collection runs off the event loop; wait for it before asserting on its reads."""
+    import threading
+    from gateway.session_api_turn import STARTUP_SWEEP_THREAD_NAME
+    for thread in threading.enumerate():
+        if thread.name == STARTUP_SWEEP_THREAD_NAME:
+            thread.join(timeout)
+            assert not thread.is_alive(), 'startup image sweep did not finish'
