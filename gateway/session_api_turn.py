@@ -1,11 +1,13 @@
 """Trusted API preparation and observation of the canonical durable FIFO."""
 import asyncio
 from contextvars import ContextVar
+import contextvars
 from contextlib import contextmanager
 from functools import partial
 import hmac
 import json
 import re
+import threading
 import uuid
 
 from gateway.config import Platform
@@ -305,28 +307,71 @@ def recover_api_turns(adapter):
             recover_authority_api_turns(adapter, authority)
 
 
+# state.db path -> the startup image sweep still running for that store (one in flight per store).
+_STARTUP_SWEEPS: dict = {}
+_STARTUP_SWEEPS_LOCK = threading.Lock()
+STARTUP_SWEEP_THREAD_NAME = 'api-image-startup-sweep'
+
+
+def _collect_unheld_api_images_off_loop(authority):
+    """Startup's retained-image sweep reads every transcript row (``_history_mentions``): on a large
+    store that is minutes of reads, and run inline on the event loop it outlasted the liveness
+    watchdog, so every restart was killed with exit 75 and retried until the page cache was warm.
+    Run it on a daemon thread instead, in the caller's owner scope (``copy_context`` carries the
+    profile's home override). Concurrent turns are safe: ``release_unheld_media`` re-checks holders
+    under the write lock, as the post-delete sweep in ``api_server`` already relies on; a store
+    failure is logged inside ``collect_unheld_api_images``. An adapter reconnect re-runs recovery:
+    while this store's sweep is still running, it is not started again; a retiring profile starts
+    none. A sweep the host cannot start is dropped (the files wait for the next sweep).
+
+    Backport of upstream f8ed14aaa94 (#146400, native in v1.0.0) onto the v0.23.2 store, without
+    v1.0's owner-thread registry: retirement does not wait for this thread, and a store closed under
+    it fails inside ``collect_unheld_api_images`` (``DatabaseError``, logged), before any unlink."""
+    import logging
+    from gateway.session_ingress_media import collect_unheld_api_images
+    if getattr(authority, 'retiring', False):
+        return
+    key = str(getattr(authority.db, 'db_path', None) or id(authority.db))
+    with _STARTUP_SWEEPS_LOCK:
+        running = _STARTUP_SWEEPS.get(key)
+        if running is not None and running.is_alive():
+            return
+        ctx = contextvars.copy_context()
+        sweep = _STARTUP_SWEEPS[key] = threading.Thread(
+            target=ctx.run, args=(collect_unheld_api_images, authority.db),
+            name=STARTUP_SWEEP_THREAD_NAME, daemon=True)
+        try:
+            sweep.start()
+        except RuntimeError:
+            del _STARTUP_SWEEPS[key]
+            logging.getLogger(__name__).warning(
+                'Startup API image sweep could not start; files stay for the next sweep', exc_info=True)
+
+
 def recover_authority_api_turns(adapter, authority):
     from hermes_state_runtime import list_session_admissions
-    from gateway.session_ingress_media import collect_unheld_api_images
     import logging
-    collect_unheld_api_images(authority.db)
-    from gateway.session_api_media import compact_settled_api_payloads
-    compact_settled_api_payloads(authority.db)
-    with authority.db._read_ctx() as conn:
-        targets = [row[0] for row in conn.execute(
-            "SELECT DISTINCT target_session_id FROM session_admissions WHERE principal_id='api' AND status='queued'")]
-    for sid in targets:
-        try:
-            ref = restore_api_session(authority, sid)
-            pending = list_session_admissions(authority.db, session_id=sid)
-            if any(row['status'] == 'unknown' for row in pending):
-                continue
-            for row in pending:
-                if row['status'] == 'queued':
-                    check_api_turn(authority, ref, row['payload'])
-            authority._schedule(ref)
-        except RuntimeStoreError as exc:
-            logging.getLogger(__name__).warning('API session %s paused: %s', sid, exc.reason)
+    try:
+        from gateway.session_api_media import compact_settled_api_payloads
+        compact_settled_api_payloads(authority.db)
+        with authority.db._read_ctx() as conn:
+            targets = [row[0] for row in conn.execute(
+                "SELECT DISTINCT target_session_id FROM session_admissions WHERE principal_id='api' AND status='queued'")]
+        for sid in targets:
+            try:
+                ref = restore_api_session(authority, sid)
+                pending = list_session_admissions(authority.db, session_id=sid)
+                if any(row['status'] == 'unknown' for row in pending):
+                    continue
+                for row in pending:
+                    if row['status'] == 'queued':
+                        check_api_turn(authority, ref, row['payload'])
+                authority._schedule(ref)
+            except RuntimeStoreError as exc:
+                logging.getLogger(__name__).warning('API session %s paused: %s', sid, exc.reason)
+    finally:
+        # Started after this pass's own reads, so recovery never queues behind the scan's slices.
+        _collect_unheld_api_images_off_loop(authority)
 
 
 async def run_api_turn(adapter, *, approval_notify_callback=None, approval_session_key=None, **kwargs):
