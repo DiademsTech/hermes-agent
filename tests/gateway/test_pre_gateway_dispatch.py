@@ -348,11 +348,11 @@ async def _post_webhook(client, text, delivery_id):
 
 
 @pytest.mark.asyncio
-async def test_a_resend_whose_raw_payload_changed_conflicts_even_when_its_prompt_did_not():
+async def test_a_resend_whose_raw_payload_changed_never_reaches_the_hook_again():
     """The hook sees the parsed provider payload (``raw_message``), not only the rendered prompt. A
     resend under the same delivery id whose prompt renders the same but whose raw field the hook
-    rewrote from changed is refused: no duplicate receipt, no second hook call, no second row. The
-    exact resend keeps its receipt, and so does a delivery rewritten to empty text."""
+    rewrote from changed is answered with the first delivery's receipt: no second hook call, no
+    second row. So is the exact resend, and a delivery rewritten to empty text."""
     import json
 
     from aiohttp.test_utils import TestClient, TestServer
@@ -375,7 +375,7 @@ async def test_a_resend_whose_raw_payload_changed_conflicts_even_when_its_prompt
             retry = await _post_webhook(client, {"action": "opened", "detail": detail}, delivery_id)
             assert (retry.status, (await retry.json())["status"]) == (200, "duplicate")
         changed = await _post_webhook(client, {"action": "opened", "detail": "handle two"}, "d-1")
-        assert changed.status == 503
+        assert (changed.status, (await changed.json())["status"]) == (200, "duplicate")
         rows = raw_holder(authority.persistence)._read_all("SELECT request_id, payload_json FROM session_admissions")
     assert sorted((row["request_id"], json.loads(row["payload_json"])["text"]) for row in rows) == [
         ("d-1", "handle one"), ("d-2", "")]
@@ -383,10 +383,10 @@ async def test_a_resend_whose_raw_payload_changed_conflicts_even_when_its_prompt
 
 
 @pytest.mark.asyncio
-async def test_rewritten_webhook_delivery_retries_to_its_receipt_and_a_changed_one_is_refused():
+async def test_rewritten_webhook_delivery_retries_to_its_receipt_and_a_changed_one_never_runs():
     """The committed payload of a rewritten delivery differs from what the provider resends. An exact
     retry still gets the duplicate receipt (not 503 forever), without offering it to the hook again;
-    a changed payload under the same delivery id is still refused."""
+    a changed payload under the same delivery id gets that receipt too and commits nothing."""
     import json
 
     from aiohttp.test_utils import TestClient, TestServer
@@ -399,7 +399,8 @@ async def test_rewritten_webhook_delivery_retries_to_its_receipt_and_a_changed_o
         assert (await _post_webhook(client, "please rewrite", "d-1")).status == 202
         retry = await _post_webhook(client, "please rewrite", "d-1")
         assert (retry.status, (await retry.json())["status"]) == (200, "duplicate")
-        assert (await _post_webhook(client, "please rewrite it twice", "d-1")).status == 503
+        changed = await _post_webhook(client, "please rewrite it twice", "d-1")
+        assert (changed.status, (await changed.json())["status"]) == (200, "duplicate")
         rows = raw_holder(authority.persistence)._read_all("SELECT payload_json FROM session_admissions")
     assert [json.loads(row["payload_json"])["text"] for row in rows] == ["rewritten"]
     assert fired == ["d-1"]
@@ -408,7 +409,7 @@ async def test_rewritten_webhook_delivery_retries_to_its_receipt_and_a_changed_o
 @pytest.mark.asyncio
 async def test_a_webhook_row_committed_before_the_fingerprint_retries_exactly_and_runs_without_the_hook():
     """Upgrade: a row committed before ingress fingerprints (every main-era row: the original payload,
-    no hook at ingress) keeps exact retry comparison, and when it executes after the upgrade the hook
+    no hook at ingress) answers its retries, and when it executes after the upgrade the hook
     does not fire: the committed text runs as admitted."""
     import json
 
@@ -427,7 +428,8 @@ async def test_a_webhook_row_committed_before_the_fingerprint_retries_exactly_an
         _rewriting_hook(fired)  # the plugin arrives with the upgrade
         retry = await _post_webhook(client, "please rewrite", "d-old")
         assert (retry.status, (await retry.json())["status"]) == (200, "duplicate")
-        assert (await _post_webhook(client, "please rewrite it twice", "d-old")).status == 503
+        changed = await _post_webhook(client, "please rewrite it twice", "d-old")
+        assert (changed.status, (await changed.json())["status"]) == (200, "duplicate")
         [row] = raw_holder(authority.persistence)._read_all("SELECT target_session_id, payload_json FROM session_admissions")
         assert "ingress_sha256" not in json.loads(row["payload_json"])["native_text_v1"]
 

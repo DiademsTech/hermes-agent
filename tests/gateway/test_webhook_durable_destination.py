@@ -153,7 +153,9 @@ async def test_exact_legacy_webhook_retry_keeps_receipt_without_inference():
         adapter._seen_deliveries.clear()
         changed = json.dumps({'text': 'changed'}).encode()
         headers['X-Hub-Signature-256'] = 'sha256=' + hmac.new(b'owned-secret', changed, hashlib.sha256).hexdigest()
-        assert (await client.post('/webhooks/fixture', data=changed, headers=headers)).status == 503
+        answer = await client.post('/webhooks/fixture', data=changed, headers=headers)
+        assert (answer.status, (await answer.json())['status']) == (200, 'duplicate')
+        assert raw_holder(authority.persistence)._read_one('SELECT payload_json FROM session_admissions')['payload_json'] == encoded
 
 
 @pytest.mark.asyncio

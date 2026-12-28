@@ -1,10 +1,13 @@
 """Receipt-only adapter ingress: the authority, not an HTTP/WS task, owns execution."""
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from gateway.platforms.api_server_store import authority_store
 from persistence import AuthorityRefusal
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -264,29 +267,37 @@ def _committed(authority, principal, request_id):
 async def _webhook_retry(authority, event, payload, rows):
     # One-shot finalization ends the route. Resolve an existing provider receipt
     # before SessionStore would rotate it into a new physical session.
-    from gateway.session_ingress_media import ingress_fingerprint
     if not rows:
         return None
-    row = asdict(authority_store(authority).admissions.get(admission_id=rows[0].admission_id))
-    retained = row['payload']['native_text_v1']
-    if 'ingress_sha256' in retained:
-        # Committed rewritten: the provider resends the delivery as received.
-        same = retained['ingress_sha256'] == ingress_fingerprint(payload, event.raw_message)
-    else:
-        if 'webhook_delivery' not in retained and 'webhook_route' not in retained:
-            # A pre-destination receipt is still a receipt, not permission to infer
-            # again. Do not retrofit today's destination into its queued execution.
-            payload['native_text_v1'].pop('webhook_delivery')
-            payload['native_text_v1'].pop('webhook_route')
-            if 'provenance' not in retained:
-                payload['native_text_v1'].pop('provenance', None)
-        same = row['payload'] == payload
-    if len(rows) != 1 or not same:
+    if len(rows) != 1:
         raise AuthorityRefusal('admission_conflict')
+    row = asdict(authority_store(authority).admissions.get(admission_id=rows[0].admission_id))
+    # The provider's signed request names the delivery; that id decides. The prepared payload cannot: it
+    # embeds the route's prompt and skills as they read NOW, so an agent that edited its skill since the
+    # first attempt would refuse an unchanged resend (503 "retry") until its provider gave up.
+    if not _same_content(row, payload, event):
+        logger.warning('[webhook] Delivery %s was already admitted with other content (its body, or the '
+                       "route's prompt or skills, changed since): the first one stands", event.message_id)
     event._webhook_duplicate = True
     receipt = authority._receipt(row)
     finalize_webhook(authority, receipt)
     return receipt
+
+
+def _same_content(row, payload, event):
+    """Whether *row* committed what this delivery prepares to today. Told to the operator, never a refusal."""
+    from gateway.session_ingress_media import ingress_fingerprint
+    retained = row['payload']['native_text_v1']
+    if 'ingress_sha256' in retained:
+        # Committed rewritten: the provider resends the delivery as received.
+        return retained['ingress_sha256'] == ingress_fingerprint(payload, event.raw_message)
+    envelope = {**payload['native_text_v1']}
+    if 'webhook_delivery' not in retained and 'webhook_route' not in retained:
+        # A pre-destination receipt is still a receipt, not permission to infer
+        # again. Do not retrofit today's destination into its queued execution.
+        dropped = {'webhook_delivery', 'webhook_route'} | ({'provenance'} - retained.keys())
+        envelope = {key: value for key, value in envelope.items() if key not in dropped}
+    return row['payload'] == {**payload, 'native_text_v1': envelope}
 
 
 def finalize_webhook(authority, receipt):
